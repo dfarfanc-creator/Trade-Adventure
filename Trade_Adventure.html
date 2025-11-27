@@ -1,0 +1,659 @@
+!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Trade Adventure: Aventura Comercial</title>
+    <!-- Carga de Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Carga de Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, query, limit, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Habilitar logs para depuración de Firestore
+        setLogLevel('Debug');
+
+        // Variables globales de Firebase (asegurar compatibilidad con el entorno Canvas)
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // Inicializar Firebase
+        const app = initializeApp(firebaseConfig);
+        window.db = getFirestore(app);
+        window.auth = getAuth(app);
+        window.appId = typeof __app_id !== 'undefined' ? __app_id : 'default-trade-adventure-app';
+
+        // Función de autenticación al inicio
+        async function authenticateUser() {
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(window.auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(window.auth);
+                }
+                window.userId = window.auth.currentUser?.uid || crypto.randomUUID();
+                console.log("Firebase Auth successful. User ID:", window.userId);
+            } catch (error) {
+                console.error("Firebase Auth failed:", error);
+                // Usar ID anónimo si falla la autenticación
+                window.userId = window.userId || crypto.randomUUID(); 
+            }
+            // Una vez autenticado, mostrar la primera pantalla
+            window.showLoginAndDifficulty();
+        }
+
+        // Ejecutar autenticación al cargar el script
+        window.addEventListener('load', authenticateUser);
+
+        // Exportar funciones esenciales al ámbito global
+        window.getLeaderboardData = async () => {
+            const leaderboardRef = collection(window.db, `artifacts/${window.appId}/public/data/leaderboard`);
+            const q = query(leaderboardRef, limit(10)); // Limitar a 10 resultados
+            const querySnapshot = await getDocs(q);
+            const data = querySnapshot.docs.map(doc => doc.data());
+            // Ordenar por score descendente y luego por nombre
+            return data.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+        };
+        
+        window.saveGameScore = async (name, score, difficulty) => {
+            const leaderboardRef = doc(window.db, `artifacts/${window.appId}/public/data/leaderboard/${window.userId}`);
+            
+            // Verificar si ya existe un score, si es así, actualizar solo si es mayor
+            const docSnap = await getDoc(leaderboardRef);
+            
+            if (docSnap.exists() && docSnap.data().score >= score) {
+                console.log("No se actualiza el score, ya existe uno mayor o igual.");
+                return;
+            }
+
+            const dataToSave = {
+                name: name,
+                score: score,
+                difficulty: difficulty,
+                timestamp: Date.now()
+            };
+
+            await setDoc(leaderboardRef, dataToSave);
+            console.log("Score guardado/actualizado en Firestore.");
+        };
+
+        
+    </script>
+    <style>
+        /* Usando una fuente amigable para un aspecto profesional */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&family=Montserrat:wght@700;900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #1f2937, #0f172a); /* Fondo oscuro elegante */
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        /* Estilos principales de la tarjeta de juego */
+        .game-card {
+            background-color: #ffffff;
+            border: 6px solid #4f46e5; /* Púrpura principal */
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.4), 0 10px 10px -5px rgba(0, 0, 0, 0.2);
+            max-width: 600px;
+            width: 100%;
+            padding: 30px;
+            border-radius: 20px;
+        }
+        /* Estilo de botones de juego */
+        .game-button {
+            transition: all 0.2s ease-in-out;
+            box-shadow: 0 4px #4f46e5; /* Sombra sutil para efecto 3D */
+            transform: translateY(0);
+        }
+        .game-button:hover {
+            box-shadow: 0 6px #3730a3;
+        }
+        .game-button:active {
+            box-shadow: 0 2px #4f46e5;
+            transform: translateY(2px);
+        }
+
+        /* Estilo de opciones */
+        .option-button {
+            border: 2px solid #e5e7eb; /* Borde gris claro */
+            transition: all 0.15s ease-in-out;
+        }
+        .option-button:hover {
+            border-color: #8b5cf6; /* Morado claro al pasar el ratón */
+            background-color: #f3f4f6;
+        }
+
+        /* Animación para el feedback (Error/Correcto) */
+        @keyframes fade-in {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .show-feedback {
+            animation: fade-in 0.5s ease-out forwards;
+        }
+
+        /* Logo styling */
+        .logo {
+            max-height: 50px;
+            width: auto;
+            object-fit: contain;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="game-container" class="game-card">
+        <!-- Contenido dinámico del juego se cargará aquí -->
+        <div class="text-center p-8">
+            <div class="animate-spin inline-block w-8 h-8 border-[3px] border-current border-t-transparent text-indigo-600 rounded-full" role="status">
+                <span class="visually-hidden">Cargando...</span>
+            </div>
+            <p class="mt-4 text-gray-600 font-bold">Iniciando sistema de juego...</p>
+        </div>
+    </div>
+
+    <script>
+        // =================================================================
+        // Variables de Estado Global (ACTUALIZADAS)
+        // =================================================================
+        const gameContainer = document.getElementById('game-container');
+        let currentRole = null;
+        let score = 0;
+        let currentQuestionIndex = 0;
+        let userName = ''; 
+        let gameDifficulty = ''; // 'Facil', 'Normal', 'Dificil'
+        let attemptCount = 0; // Contador de intentos para la pregunta actual
+        let currentOptions = []; // Opciones barajadas y filtradas para la pregunta actual
+        let gameStarted = false; // Controla si ya se ha pasado la pantalla de login/dificultad
+
+        // Rutas de las imágenes (usando los IDs de los archivos subidos como placeholders)
+        const mainLogoUrl = "https://placehold.co/150x50/4f46e5/ffffff?text=Mi+Logo+Principal";
+        const donRicardoLogoUrl = "https://placehold.co/100x40/f97316/ffffff?text=Don+Ricardo+Logo";
+
+        // =================================================================
+        // Estructura de Preguntas (ACTUALIZADA para la dificultad)
+        // El formato de la pregunta es: 
+        // 1. text: Pregunta para nivel Normal
+        // 2. easyText: Pregunta para nivel Fácil
+        // 3. difficultText: Pregunta para nivel Difícil
+        // 4. options: MÁXIMO 5 opciones. La primera SIEMPRE es la correcta.
+        // =================================================================
+        const allQuestions = [
+            {
+                id: 1,
+                easyText: "¿Qué Incoterm significa que el vendedor entrega la mercancía en su fábrica o almacén, sin cargarla en el vehículo?",
+                text: "Normal: Un importador prefiere minimizar las responsabilidades del vendedor en origen. ¿Cuál es el Incoterm que obliga al vendedor solo a tener la mercancía lista en sus instalaciones?",
+                difficultText: "Difícil: Una empresa productora de bienes perecederos utiliza la cláusula comercial que exige la menor responsabilidad posible al vendedor. Bajo esta regla, el vendedor no se hace cargo del despacho de exportación. ¿Qué Incoterm aplica y dónde se transfiere el riesgo?",
+                options: [
+                    { text: "EXW (Ex Works) - En la fábrica del vendedor", isCorrect: true },
+                    { text: "FOB (Free On Board) - A bordo del buque", isCorrect: false },
+                    { text: "FCA (Free Carrier) - En el punto de entrega acordado", isCorrect: false },
+                    { text: "CIP (Carriage and Insurance Paid to) - En el lugar de destino acordado", isCorrect: false },
+                    { text: "DDP (Delivered Duty Paid) - En el domicilio del comprador con todos los costes pagados", isCorrect: false }
+                ]
+            },
+            {
+                id: 2,
+                easyText: "¿Cuál es el Incoterm más usado para el transporte marítimo donde el vendedor paga hasta que la mercancía está a bordo del buque?",
+                text: "Normal: Se ha acordado que el vendedor asume todos los costes y riesgos hasta que la mercancía ha sido cargada a bordo del buque en el puerto de embarque. ¿Qué Incoterm se utiliza?",
+                difficultText: "Difícil: Una transacción en Perú estipula que la transferencia de riesgo ocurre cuando la mercancía cruza la borda del buque, pero el vendedor se encarga de realizar el despacho aduanero de exportación. ¿Qué Incoterm se está aplicando y por qué es crucial el punto de transferencia de riesgo?",
+                options: [
+                    { text: "FOB (Free On Board) - A bordo del buque", isCorrect: true },
+                    { text: "EXW (Ex Works) - En la fábrica del vendedor", isCorrect: false },
+                    { text: "DAT (Delivered At Terminal) - En la terminal acordada", isCorrect: false },
+                    { text: "CPT (Carriage Paid To) - En el lugar de destino", isCorrect: false }
+                ]
+            },
+            {
+                id: 3,
+                easyText: "Si el vendedor paga el seguro y el flete hasta el puerto de destino, ¿qué Incoterm es?",
+                text: "Normal: El vendedor de un embarque a Hong Kong debe contratar y pagar el flete y la prima de seguro de la mercancía, pero la transferencia del riesgo se produce cuando la mercancía es cargada en el puerto de origen. ¿Qué Incoterm es este?",
+                difficultText: "Difícil: Un exportador utiliza un Incoterm C, donde el riesgo se transfiere en origen (embarque), pero el coste, incluyendo el flete y el seguro obligatorio (cobertura mínima), se paga hasta el puerto de destino. Nombre el Incoterm y explique la diferencia entre el punto de transferencia de coste y el de riesgo.",
+                options: [
+                    { text: "CIF (Cost, Insurance and Freight)", isCorrect: true },
+                    { text: "CFR (Cost and Freight)", isCorrect: false },
+                    { text: "DAP (Delivered At Place)", isCorrect: false },
+                    { text: "FCA (Free Carrier)", isCorrect: false },
+                    { text: "CIP (Carriage and Insurance Paid to)", isCorrect: false }
+                ]
+            },
+            // Se pueden agregar más preguntas aquí siguiendo la estructura.
+        ];
+        
+        let questions = []; // Array que se usará en el juego, se llena con el nivel de dificultad.
+
+        // =================================================================
+        // Funciones de Ayuda
+        // =================================================================
+
+        // Función Fisher-Yates para barajar un array
+        function shuffleArray(array) {
+            // Se crea una copia para no modificar el array original de la pregunta
+            const shuffled = [...array]; 
+            for (let i = shuffled.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+            }
+            return shuffled;
+        }
+
+        // =================================================================
+        // Flujo del Juego y Vistas (ACTUALIZADAS)
+        // =================================================================
+
+        /**
+         * 1. NUEVA Pantalla Inicial: Login y Elegir Dificultad
+         */
+        function showLoginAndDifficulty() {
+            gameContainer.innerHTML = `
+                <div class="text-center mb-8">
+                    <img src="${mainLogoUrl}" alt="Logo Principal" class="logo mx-auto mb-4">
+                    <h1 class="text-4xl font-black text-indigo-700 font-['Montserrat'] mb-2">Trade Adventure</h1>
+                    <p class="text-gray-600 text-lg font-bold">Bienvenido/a. Ingresa tu nombre y elige un desafío.</p>
+                </div>
+                
+                <div class="mb-6">
+                    <label for="userNameInput" class="block text-xl font-bold text-gray-700 mb-2 text-center">Tu Nombre / ID de Jugador</label>
+                    <input type="text" id="userNameInput" placeholder="Ej: Juan Pérez" value="${userName}"
+                           class="w-full px-4 py-3 border-2 border-indigo-300 rounded-xl text-lg focus:outline-none focus:ring-4 focus:ring-indigo-200"
+                           maxlength="30">
+                </div>
+                
+                <h2 class="text-2xl font-black text-center text-gray-800 mb-4">Selecciona Nivel de Dificultad</h2>
+                
+                <div class="space-y-4">
+                    <button onclick="window.selectDifficulty('Facil')" class="game-button bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-6 rounded-xl w-full text-lg">
+                        🟢 Fácil (3 Opciones, Preguntas Simples)
+                    </button>
+                    <button onclick="window.selectDifficulty('Normal')" class="game-button bg-yellow-500 hover:bg-yellow-600 text-white font-bold py-3 px-6 rounded-xl w-full text-lg">
+                        🟡 Normal (4 Opciones, Preguntas Intermedias)
+                    </button>
+                    <button onclick="window.selectDifficulty('Dificil')" class="game-button bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-6 rounded-xl w-full text-lg">
+                        🔴 Difícil (5 Opciones, Razonamiento Profundo)
+                    </button>
+                </div>
+                
+                <div class="mt-8 text-center">
+                    <img src="${donRicardoLogoUrl}" alt="Logo Don Ricardo" class="logo mx-auto">
+                    <p class="text-xs text-gray-500 mt-2">ID de Usuario: ${window.userId}</p>
+                </div>
+            `;
+            // Si ya se inició el juego antes, no mostrar esta pantalla
+            if (gameStarted) {
+                showWelcome(); 
+            }
+        }
+        window.showLoginAndDifficulty = showLoginAndDifficulty;
+        
+        /**
+         * 2. Manejar la selección de dificultad
+         */
+        function selectDifficulty(difficulty) {
+            const inputElement = document.getElementById('userNameInput');
+            const name = inputElement.value.trim();
+            
+            if (name.length < 2) {
+                // Usar modal o feedback en la UI en lugar de alert()
+                inputElement.classList.add('border-red-500', 'ring-red-200');
+                setTimeout(() => inputElement.classList.remove('border-red-500', 'ring-red-200'), 2000);
+                showFeedback("¡Debes ingresar tu nombre para empezar!", 'bg-red-100 text-red-800');
+                return;
+            }
+
+            userName = name;
+            gameDifficulty = difficulty;
+            
+            // 1. Inicializar el array de preguntas para el juego
+            questions = allQuestions; 
+            
+            // 2. Resetear estado de juego
+            score = 0;
+            currentQuestionIndex = 0;
+            attemptCount = 0;
+            gameStarted = true;
+            
+            // 3. Iniciar el juego
+            showWelcome();
+        }
+        window.selectDifficulty = selectDifficulty;
+
+
+        /**
+         * 3. Pantalla de Bienvenida (Reducida, ahora solo para elegir Rol)
+         */
+        function showWelcome() {
+            gameContainer.innerHTML = `
+                <div class="text-center mb-8">
+                    <img src="${mainLogoUrl}" alt="Logo Principal" class="logo mx-auto mb-4">
+                    <h1 class="text-3xl font-black text-indigo-700 font-['Montserrat']">¡Bienvenido/a, ${userName}!</h1>
+                    <p class="text-gray-600 text-xl font-bold mt-2">Nivel Elegido: ${gameDifficulty}</p>
+                </div>
+
+                <p class="text-center text-gray-800 text-lg mb-6">En **Trade Adventure**, elige un rol para enfrentar el desafío de Incoterms 2020. Tu decisión afectará ligeramente los escenarios.</p>
+
+                <div class="space-y-4">
+                    <button onclick="window.selectRole('Exportador')" class="game-button bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl w-full text-xl">
+                        🚢 Soy Exportador (Vendedor)
+                    </button>
+                    <button onclick="window.selectRole('Importador')" class="game-button bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-xl w-full text-xl">
+                        📦 Soy Importador (Comprador)
+                    </button>
+                </div>
+
+                <div class="mt-8 text-center">
+                    <img src="${donRicardoLogoUrl}" alt="Logo Don Ricardo" class="logo mx-auto">
+                </div>
+            `;
+        }
+        // Se mantiene la función original, pero se llama después de elegir nombre/dificultad.
+        window.showWelcome = showWelcome; 
+
+        /**
+         * 4. Iniciar Escenario (Maneja el inicio real del juego)
+         */
+        function selectRole(role) {
+            currentRole = role;
+            // Después de seleccionar el rol, iniciar el primer escenario.
+            nextScenario(true); // Pasar 'true' para indicar que es el inicio y no debe avanzar el índice.
+        }
+        window.selectRole = selectRole;
+
+        /**
+         * 5. Mostrar Pregunta/Escenario (ACTUALIZADA con lógica de Dificultad y Randomización)
+         */
+        function nextScenario(isStart = false) {
+            // Solo avanzar el índice si NO es el inicio (o si es un avance normal post-éxito/3er-fallo)
+            if (!isStart && attemptCount === 0) {
+                 currentQuestionIndex++;
+            }
+            
+            // Si se acaban las preguntas, mostrar resultados
+            if (currentQuestionIndex >= questions.length) {
+                showResults();
+                return;
+            }
+
+            const q = questions[currentQuestionIndex];
+            currentQuestion = q; // Guardar la pregunta actual para el checkAnswer
+
+            let questionText;
+            let maxOptions;
+            
+            // Determinar texto y número de opciones según la dificultad
+            switch (gameDifficulty) {
+                case 'Facil':
+                    questionText = q.easyText || q.text;
+                    maxOptions = 3;
+                    break;
+                case 'Normal':
+                    questionText = q.text;
+                    maxOptions = 4;
+                    break;
+                case 'Dificil':
+                    questionText = q.difficultText || q.text;
+                    maxOptions = 5;
+                    break;
+                default:
+                    questionText = q.text;
+                    maxOptions = 4;
+            }
+
+            // 1. Filtrar las opciones para la dificultad (usando las correctas + N opciones incorrectas)
+            const correctOption = q.options.find(opt => opt.isCorrect);
+            const incorrectOptions = q.options.filter(opt => !opt.isCorrect).slice(0, maxOptions - 1);
+            
+            currentOptions = [correctOption, ...incorrectOptions];
+
+            // 2. Barajar las opciones (REQUERIMIENTO 3)
+            currentOptions = shuffleArray(currentOptions);
+
+            // Generar los botones de opción dinámicamente
+            const optionsHtml = currentOptions.map((option, index) => {
+                const optionLetter = String.fromCharCode(65 + index); // A, B, C...
+                return `
+                    <button onclick="window.checkAnswer(${index})" 
+                            class="option-button bg-gray-50 text-left text-gray-800 font-semibold py-3 px-4 rounded-xl shadow-md w-full text-lg">
+                        <span class="font-bold text-indigo-600">${optionLetter}.</span> ${option.text}
+                    </button>
+                `;
+            }).join('');
+
+            gameContainer.innerHTML = `
+                <div class="flex justify-between items-center mb-6 border-b pb-4 border-indigo-200">
+                    <img src="${mainLogoUrl}" alt="Logo Principal" class="logo">
+                    <div class="text-right">
+                        <p class="text-sm font-semibold text-gray-500">Jugador: ${userName} (${currentRole})</p>
+                        <p class="text-xl font-extrabold text-indigo-600">Puntaje: ${score}</p>
+                    </div>
+                </div>
+
+                <div class="mb-6">
+                    <p class="text-sm font-semibold text-gray-500">Nivel: ${gameDifficulty} | Pregunta ${currentQuestionIndex + 1} de ${questions.length}</p>
+                    <h2 class="text-2xl font-bold text-gray-800 mt-2 leading-relaxed">
+                        ${questionText.replace('Exportador', currentRole).replace('Importador', currentRole)}
+                    </h2>
+                </div>
+
+                <div id="options-container" class="space-y-3">
+                    ${optionsHtml}
+                </div>
+
+                <div id="feedback-div" class="hidden mt-6"></div>
+                
+                <div class="mt-8 text-center">
+                    <img src="${donRicardoLogoUrl}" alt="Logo Don Ricardo" class="logo mx-auto">
+                </div>
+            `;
+            
+            // Si es un reintento, volver a mostrar el feedback anterior
+            if (attemptCount > 0) {
+                showFeedback(`Respuesta Incorrecta. Intento ${attemptCount} de 3. ¡Vuelve a intentarlo! 🧐`, 'bg-yellow-500 text-gray-800');
+            }
+        }
+        window.nextScenario = nextScenario;
+
+        /**
+         * 6. Verificar Respuesta (ACTUALIZADA con Sistema de Reintentos - REQUERIMIENTO 2)
+         */
+        function checkAnswer(selectedIndex) {
+            const selectedOption = currentOptions[selectedIndex];
+            const optionsContainer = document.getElementById('options-container');
+            
+            // Deshabilitar botones de opción para evitar múltiples clics
+            optionsContainer.querySelectorAll('button').forEach(btn => btn.disabled = true);
+
+            if (selectedOption.isCorrect) {
+                // Éxito: Avanza
+                score++;
+                attemptCount = 0; // Resetear intentos
+                showFeedback("¡Respuesta Correcta! 🎉 ¡Avanzas al siguiente desafío!", 'bg-green-500 text-white');
+                // Resaltar la opción correcta
+                optionsContainer.querySelectorAll('button')[selectedIndex].classList.replace('bg-gray-50', 'bg-green-100');
+                
+                // Usar un ligero retraso antes de pasar a la siguiente pregunta
+                setTimeout(() => {
+                    // Limpiar feedback antes de pasar al siguiente escenario
+                    document.getElementById('feedback-div').classList.add('hidden');
+                    nextScenario();
+                }, 1500);
+
+            } else {
+                // Fallo: Aplicar lógica de reintento
+                attemptCount++;
+                
+                // Resaltar la opción incorrecta seleccionada
+                optionsContainer.querySelectorAll('button')[selectedIndex].classList.replace('bg-gray-50', 'bg-red-100');
+
+                if (attemptCount < 3) {
+                    // Primer o Segundo Fallo: Reintentar
+                    showFeedback(`Respuesta Incorrecta. Intento ${attemptCount} de 3. ¡Vuelve a intentarlo! 🧐`, 'bg-yellow-500 text-gray-800');
+                    
+                    // Habilitar botones de nuevo para el reintento
+                    optionsContainer.querySelectorAll('button').forEach(btn => btn.disabled = false);
+                    
+                } else {
+                    // Tercer Fallo: Mostrar correcta y avanzar
+                    const correctAnswer = currentOptions.find(opt => opt.isCorrect);
+                    const correctIndex = currentOptions.findIndex(opt => opt.isCorrect);
+                    
+                    showFeedback(`❌ Incorrecto por tercera vez. La respuesta correcta era: ${correctAnswer.text}. Avanzando...`, 'bg-red-600 text-white');
+                    
+                    // Resaltar la opción correcta
+                    optionsContainer.querySelectorAll('button')[correctIndex].classList.replace('bg-gray-50', 'bg-green-100');
+                    optionsContainer.querySelectorAll('button')[correctIndex].classList.add('border-green-500', 'border-4');
+                    
+                    attemptCount = 0; // Resetear intentos
+
+                    // Usar un retraso antes de pasar al siguiente escenario
+                    setTimeout(() => {
+                        // Limpiar feedback antes de pasar al siguiente escenario
+                        document.getElementById('feedback-div').classList.add('hidden');
+                        nextScenario();
+                    }, 3000);
+                }
+            }
+        }
+        window.checkAnswer = checkAnswer;
+
+
+        /**
+         * 7. Mostrar Resultados Finales
+         */
+        function showResults() {
+             window.saveGameScore(userName, score, gameDifficulty);
+
+            gameContainer.innerHTML = `
+                <div class="text-center mb-8">
+                    <img src="${mainLogoUrl}" alt="Logo Principal" class="logo mx-auto mb-4">
+                    <h1 class="text-4xl font-black text-indigo-700 font-['Montserrat']">¡Misión Cumplida, ${userName}!</h1>
+                </div>
+
+                <div class="p-6 bg-indigo-50 border-4 border-indigo-300 rounded-xl">
+                    <p class="text-2xl font-bold text-gray-800 mb-2">Resultados Finales</p>
+                    <p class="text-3xl font-extrabold text-indigo-600">Puntaje Total: ${score} / ${questions.length}</p>
+                    <p class="text-lg text-gray-600 mt-1">Nivel de Juego: ${gameDifficulty}</p>
+                </div>
+
+                <div class="mt-6 text-center space-y-3">
+                    <button onclick="window.showLeaderboard()" class="game-button bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 px-6 rounded-xl w-full text-lg">
+                        Ver mi posición en el Marcador Global 🌍
+                    </button>
+                    <!-- El botón Volver a Jugar ahora va a la pantalla de login/dificultad -->
+                    <button onclick="window.showLoginAndDifficulty()" class="game-button bg-pink-600 hover:bg-pink-700 text-white font-bold py-3 px-6 rounded-xl w-full text-lg">
+                        Volver a Jugar
+                    </button>
+                </div>
+                
+                <div class="mt-8 text-center">
+                    <img src="${donRicardoLogoUrl}" alt="Logo Don Ricardo" class="logo mx-auto">
+                </div>
+            `;
+            // Asegurar que el div de feedback esté oculto al mostrar resultados
+            const feedbackDiv = document.getElementById('feedback-div');
+            if (feedbackDiv) feedbackDiv.classList.add('hidden');
+        }
+
+        /**
+         * 8. Mostrar Marcador de Liderazgo
+         */
+        async function showLeaderboard() {
+            gameContainer.innerHTML = `
+                <div class="text-center mb-8">
+                    <img src="${mainLogoUrl}" alt="Logo Principal" class="logo mx-auto mb-4">
+                    <h1 class="text-4xl font-black text-indigo-700 font-['Montserrat']">Marcador Global 🌍</h1>
+                    <p class="text-gray-600 text-lg">Los mejores agentes de comercio.</p>
+                </div>
+                <div id="leaderboard-data" class="text-center">
+                    <div class="animate-spin inline-block w-6 h-6 border-[3px] border-current border-t-transparent text-indigo-600 rounded-full" role="status"></div>
+                    <p class="mt-2 text-gray-600 font-bold">Cargando datos...</p>
+                </div>
+                <div class="mt-8 text-center">
+                    <button onclick="window.showResults()" class="game-button bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl text-lg">
+                        Volver a mis Resultados
+                    </button>
+                    <!-- Botón para ir al inicio -->
+                    <button onclick="window.showLoginAndDifficulty()" class="game-button bg-pink-600 hover:bg-pink-700 text-white font-bold py-3 px-6 rounded-xl text-lg ml-3">
+                        Nuevo Juego
+                    </button>
+                </div>
+            `;
+
+            const dataDiv = document.getElementById('leaderboard-data');
+            try {
+                const leaderboardData = await window.getLeaderboardData();
+                
+                if (leaderboardData.length === 0) {
+                    dataDiv.innerHTML = '<p class="text-gray-500 mt-4">Aún no hay puntuaciones en el marcador. ¡Sé el primero!</p>';
+                    return;
+                }
+
+                const tableRows = leaderboardData.map((entry, index) => {
+                    const isCurrentUser = entry.name === userName && entry.score === score;
+                    const rowClass = isCurrentUser ? 'bg-yellow-100 font-extrabold text-indigo-700' : 'bg-white text-gray-700';
+                    return `
+                        <tr class="${rowClass} border-b last:border-b-0">
+                            <td class="px-4 py-3 whitespace-nowrap">${index + 1}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-left">${entry.name}</td>
+                            <td class="px-4 py-3 whitespace-nowrap">${entry.difficulty}</td>
+                            <td class="px-4 py-3 whitespace-nowrap font-bold">${entry.score}</td>
+                        </tr>
+                    `;
+                }).join('');
+
+                dataDiv.innerHTML = `
+                    <div class="overflow-x-auto shadow-xl rounded-xl border border-gray-200">
+                        <table class="min-w-full divide-y divide-gray-200">
+                            <thead class="bg-indigo-100">
+                                <tr>
+                                    <th class="px-4 py-3 text-left text-xs font-bold text-indigo-600 uppercase tracking-wider">#</th>
+                                    <th class="px-4 py-3 text-left text-xs font-bold text-indigo-600 uppercase tracking-wider">Jugador</th>
+                                    <th class="px-4 py-3 text-left text-xs font-bold text-indigo-600 uppercase tracking-wider">Nivel</th>
+                                    <th class="px-4 py-3 text-left text-xs font-bold text-indigo-600 uppercase tracking-wider">Puntaje</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-200">
+                                ${tableRows}
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+            } catch (error) {
+                dataDiv.innerHTML = `<p class="text-red-500 mt-4 font-bold">Error al cargar el marcador: ${error.message}</p>`;
+                console.error("Error fetching leaderboard:", error);
+            }
+        }
+        window.showLeaderboard = showLeaderboard;
+
+        /**
+         * 9. Mostrar Feedback (se mantiene la función original)
+         */
+        function showFeedback(message, classes) {
+            const feedbackDiv = document.getElementById('feedback-div');
+            if (!feedbackDiv) return;
+
+            // Reiniciar la animación forzando un repaint
+            feedbackDiv.classList.remove('show-feedback');
+            // eslint-disable-next-line no-void
+            void feedbackDiv.offsetWidth; 
+            
+            feedbackDiv.textContent = message;
+            feedbackDiv.className = `mt-6 p-4 rounded-xl text-center font-bold shadow-lg show-feedback ${classes}`;
+            feedbackDiv.classList.remove('hidden');
+        }
+        window.showFeedback = showFeedback;
+
+        // =================================================================
+        // Inicio de la Aplicación
+        // =================================================================
+        // La función 'authenticateUser' (definida en el script module) 
+        // llamará a 'window.showLoginAndDifficulty()' una vez que Firebase esté listo.
+        
+    </script>
+</body>
+</html>
